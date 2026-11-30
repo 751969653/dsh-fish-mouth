@@ -1,0 +1,377 @@
+/**
+ * dsh-fish-mouth —— 浏览器半端（设置里新增「小鱼嘴巴」一页）
+ *
+ * client bundle 不是 ESM，是自注册脚本：window.__ModuleLoader__.load({ id, factory })。
+ * 进「设置」的方式：slots.inject('settings.section', () => slots.register({...}, () => h(Panel)))。
+ * 读写配置走 host 半端的 /api/fish-mouth/* 接口。
+ */
+window.__ModuleLoader__.load({
+  id: 'dsh-fish-mouth',
+  factory: (require) => {
+    const React = require('react')
+    const h = React.createElement
+    const API = '/api/fish-mouth'
+
+    const asJson = async (res) => {
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`)
+      return data
+    }
+    const jget = async (p) => asJson(await fetch(API + p, { credentials: 'same-origin' }))
+    const jpost = async (p, body) =>
+      asJson(
+        await fetch(API + p, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body || {}),
+        }),
+      )
+
+    const line = 'var(--dsw-alias-line-1, rgba(0,0,0,.1))'
+    const box = { border: `1px solid ${line}`, borderRadius: 10, padding: '14px 16px', marginBottom: 14 }
+    const rowStyle = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '7px 0' }
+    const labelStyle = { opacity: 0.75, fontSize: 13 }
+    const inputStyle = {
+      width: 300,
+      padding: '6px 8px',
+      borderRadius: 8,
+      border: `1px solid ${line}`,
+      background: 'transparent',
+      color: 'inherit',
+      fontSize: 13,
+    }
+    const hint = { opacity: 0.55, fontSize: 12, marginTop: 6 }
+    const sectionTitle = { fontSize: 13, fontWeight: 600, margin: '0 0 6px', opacity: 0.9 }
+    const badge = (ok, text) => ({
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 6,
+      fontSize: 12,
+      padding: '2px 8px',
+      borderRadius: 999,
+      background: ok ? 'rgba(46,160,67,.12)' : 'rgba(220,80,80,.12)',
+      color: ok ? '#2ea043' : '#d04b4b',
+    })
+
+    function Switch({ on, onChange }) {
+      return h(
+        'button',
+        {
+          type: 'button',
+          role: 'switch',
+          'aria-checked': !!on,
+          onClick: () => onChange(!on),
+          style: {
+            width: 40,
+            height: 23,
+            borderRadius: 999,
+            border: 0,
+            cursor: 'pointer',
+            position: 'relative',
+            background: on ? 'var(--dsw-alias-accent-1, #2f6df6)' : 'rgba(0,0,0,.18)',
+          },
+        },
+        h('span', {
+          style: {
+            position: 'absolute',
+            top: 3,
+            left: on ? 20 : 3,
+            width: 17,
+            height: 17,
+            borderRadius: '50%',
+            background: '#fff',
+            transition: 'left .15s',
+          },
+        }),
+      )
+    }
+
+    function Text({ value, onSave, placeholder, type }) {
+      const [draft, setDraft] = React.useState(value ?? '')
+      React.useEffect(() => setDraft(value ?? ''), [value])
+      return h('input', {
+        type: type || 'text',
+        value: draft,
+        placeholder: placeholder || '',
+        onChange: (e) => setDraft(e.target.value),
+        onBlur: () => {
+          if (draft !== (value ?? '')) onSave(draft)
+        },
+        style: inputStyle,
+      })
+    }
+
+    function Select({ value, options, onSave }) {
+      return h(
+        'select',
+        {
+          value: value ?? '',
+          onChange: (e) => onSave(e.target.value),
+          style: { ...inputStyle, width: 180 },
+        },
+        options.map((opt) => h('option', { key: opt.value, value: opt.value }, opt.label)),
+      )
+    }
+
+    function Slider({ value, min, max, step, onSave }) {
+      const [draft, setDraft] = React.useState(value)
+      React.useEffect(() => setDraft(value), [value])
+      return h(
+        'div',
+        { style: { display: 'flex', alignItems: 'center', gap: 10 } },
+        h('input', {
+          type: 'range',
+          min,
+          max,
+          step,
+          value: draft ?? min,
+          onChange: (e) => setDraft(Number(e.target.value)),
+          onMouseUp: () => onSave(Number(draft)),
+          onTouchEnd: () => onSave(Number(draft)),
+          style: { width: 180 },
+        }),
+        h('span', { style: { fontSize: 12, opacity: 0.7, width: 34 } }, String(Number(draft ?? min).toFixed(2))),
+      )
+    }
+
+    function Panel() {
+      const [state, setState] = React.useState({ cfg: null, status: null, emotions: [], note: '', busy: '' })
+      const [error, setError] = React.useState('')
+
+      const load = async () => {
+        try {
+          const data = await jget('/status')
+          let emotions = []
+          try {
+            emotions = (await jget('/config')).emotions || []
+          } catch {
+            /* 情绪词表只是附加信息 */
+          }
+          setState((prev) => ({ ...prev, cfg: data.config, status: data, emotions }))
+          setError('')
+        } catch (e) {
+          setError(String(e.message || e))
+        }
+      }
+
+      React.useEffect(() => {
+        load()
+      }, [])
+
+      const flash = (note) => {
+        setState((prev) => ({ ...prev, note }))
+        setTimeout(() => setState((prev) => ({ ...prev, note: '' })), 4000)
+      }
+
+      const patch = async (body) => {
+        try {
+          const data = await jpost('/config', body)
+          setState((prev) => ({ ...prev, cfg: data.config, status: data.status }))
+          const extra = data.restartRequired && data.restartRequired.length ? `；${data.restartRequired[0]}` : ''
+          flash(`${data.message || '已保存'}${extra}`)
+          setError('')
+        } catch (e) {
+          setError(String(e.message || e))
+        }
+      }
+
+      const listen = async () => {
+        setState((prev) => ({ ...prev, busy: '正在合成…' }))
+        try {
+          const data = await jpost('/test', { text: '喂，听得到吗？本鲸在写代码呢。' })
+          if (data.audio) {
+            const audio = new Audio(data.audio)
+            audio.play().catch(() => {})
+          }
+          flash(`合好了：${data.seconds}s${data.emotion ? ` · ${data.emotion}` : ''}（${data.elapsedMs}ms）`)
+          await load()
+        } catch (e) {
+          setError(String(e.message || e))
+        } finally {
+          setState((prev) => ({ ...prev, busy: '' }))
+        }
+      }
+
+      const cfg = state.cfg
+      const st = state.status
+      if (!cfg) {
+        return h('div', { style: { padding: 8 } }, error ? `加载失败：${error}` : '正在读取小鱼嘴巴的配置…')
+      }
+
+      const emotionOptions = [{ value: '', label: '平时说话（不带情绪）' }].concat(
+        (state.emotions.length ? state.emotions : ['笑', '开心', '温柔', '不耐烦']).map((name) => ({ value: name, label: name })),
+      )
+
+      return h(
+        'div',
+        { style: { padding: '4px 2px 20px' } },
+        h('h2', { style: { fontSize: 16, margin: '0 0 4px' } }, '小鱼嘴巴'),
+        h(
+          'p',
+          { style: { ...hint, marginBottom: 14 } },
+          '本地 voxd + Breeze 云端的语音链。任何会话都能通过 mouth_speak 工具发声；开着本机接口时，别的进程还能用 /v1/audio/speech。',
+        ),
+
+        h(
+          'div',
+          { style: box },
+          h('p', { style: sectionTitle }, '现在怎么样'),
+          h(
+            'div',
+            { style: { ...rowStyle, justifyContent: 'flex-start', gap: 10, flexWrap: 'wrap' } },
+            h('span', { style: badge(!!st?.voxd, st?.voxd ? '语音链在跑' : '语音链没起') }, st?.voxd ? '语音链在跑' : '语音链没起'),
+            h('span', { style: badge(!!st?.snowluma?.configured, st?.snowluma?.configured ? '能发 QQ' : '发不了 QQ') },
+              st?.snowluma?.configured ? `能发 QQ（token 来自 ${st.snowluma.from}）` : '发不了 QQ（没找到 token）'),
+            h('span', { style: hint }, `音色 ${st?.voice || cfg.voice} · 可用音色 ${st?.voices ?? 0} 个`),
+          ),
+          st?.lastFile ? h('p', { style: hint }, `最近一次：${st.lastFile}`) : null,
+          h(
+            'div',
+            { style: { marginTop: 10, display: 'flex', gap: 10, alignItems: 'center' } },
+            h(
+              'button',
+              {
+                type: 'button',
+                onClick: listen,
+                disabled: !!state.busy,
+                style: {
+                  padding: '7px 14px',
+                  borderRadius: 8,
+                  border: `1px solid ${line}`,
+                  background: 'transparent',
+                  color: 'inherit',
+                  cursor: state.busy ? 'wait' : 'pointer',
+                  fontSize: 13,
+                },
+              },
+              state.busy || '试听一句',
+            ),
+            state.note ? h('span', { style: { fontSize: 12, opacity: 0.7 } }, state.note) : null,
+          ),
+        ),
+
+        h(
+          'div',
+          { style: box },
+          h('p', { style: sectionTitle }, '怎么说'),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, '用这张嘴'),
+            h(Switch, { on: cfg.enabled !== false, onChange: (v) => patch({ enabled: v }) }),
+          ),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, '语音服务地址'),
+            h(Text, { value: cfg.voxdBaseUrl, placeholder: 'http://127.0.0.1:8767', onSave: (v) => patch({ voxdBaseUrl: v }) }),
+          ),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, '音色'),
+            h(Text, { value: cfg.voice, placeholder: 'breeze', onSave: (v) => patch({ voice: v }) }),
+          ),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, '默认情绪'),
+            h(Select, { value: cfg.emotion || '', options: emotionOptions, onSave: (v) => patch({ emotion: v }) }),
+          ),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, '情绪强度'),
+            h(Slider, { value: cfg.intensity ?? 0.7, min: 0, max: 1, step: 0.05, onSave: (v) => patch({ intensity: v }) }),
+          ),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, '句尾补静音（毫秒）'),
+            h(Text, { value: String(cfg.padMs ?? 300), onSave: (v) => patch({ padMs: Number(v) || 0 }) }),
+          ),
+          h('p', { style: hint }, 'Breeze 的音频末尾不留白，补一小段静音才不会被听成「话没说完」。'),
+        ),
+
+        h(
+          'div',
+          { style: box },
+          h('p', { style: sectionTitle }, '语音链'),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, '没在跑时自动拉起'),
+            h(Switch, { on: cfg.autoStartStack !== false, onChange: (v) => patch({ autoStartStack: v }) }),
+          ),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, '启动脚本'),
+            h(Text, { value: cfg.startScript, onSave: (v) => patch({ startScript: v }) }),
+          ),
+          h('p', { style: hint }, 'voxd（8767）是 pythonw 起的独立进程，DSH 重启不会带着它；这里会顺手把它叫醒。'),
+        ),
+
+        h(
+          'div',
+          { style: box },
+          h('p', { style: sectionTitle }, '发到 QQ'),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, 'SnowLuma 地址'),
+            h(Text, { value: cfg.snowlumaHttpUrl, onSave: (v) => patch({ snowlumaHttpUrl: v }) }),
+          ),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, 'access_token'),
+            h(Text, {
+              value: cfg.snowlumaToken,
+              placeholder: '留空自动从 SnowLuma 的 OneBot 配置里摸',
+              onSave: (v) => patch({ snowlumaToken: v }),
+            }),
+          ),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, '默认投递目标'),
+            h(Text, { value: cfg.deliverTo, placeholder: 'private:751969653', onSave: (v) => patch({ deliverTo: v }) }),
+          ),
+          h('p', { style: hint }, '写成 private:QQ号 或 group:群号。留空的话 mouth_speak 只落盘，不往 QQ 发。'),
+        ),
+
+        h(
+          'div',
+          { style: box },
+          h('p', { style: sectionTitle }, '本机接口'),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, '开着 HTTP 接口'),
+            h(Switch, { on: cfg.serverEnabled !== false, onChange: (v) => patch({ serverEnabled: v }) }),
+          ),
+          h(
+            'div',
+            { style: rowStyle },
+            h('span', { style: labelStyle }, '端口'),
+            h(Text, { value: String(cfg.serverPort ?? 8790), onSave: (v) => patch({ serverPort: Number(v) || 8790 }) }),
+          ),
+          h('p', { style: hint }, 'POST /v1/audio/speech 是 OpenAI 兼容的（input + voice），别的插件可以直接指过来。改端口要重启 DSH。'),
+        ),
+      )
+    }
+
+    return {
+      inject: ['slots'],
+      apply(ctx) {
+        const slots = (typeof ctx.get === 'function' ? ctx.get('slots') : undefined) || ctx.slots
+        if (!slots) return
+        slots.inject('settings.section', () =>
+          slots.register({ name: 'settings.section', id: 'fish-mouth', order: 43, label: '小鱼嘴巴' }, () => h(Panel)),
+        )
+      },
+    }
+  },
+})

@@ -1,0 +1,7 @@
+{
+  "name": "小鱼嘴巴",
+  "description": "本地语音链（voxd + Breeze）的插件封装：任何会话都能发声，并对外提供 OpenAI 兼容接口。",
+  "settings": {
+    "title": "小鱼嘴巴"
+  }
+}

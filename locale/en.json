@@ -1,0 +1,7 @@
+{
+  "name": "Fish Mouth",
+  "description": "Plugin wrapper for the local voxd + Breeze speech chain: any session can speak, plus an OpenAI-compatible endpoint.",
+  "settings": {
+    "title": "Fish Mouth"
+  }
+}

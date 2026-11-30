@@ -1,0 +1,5 @@
+# dsh-fish-mouth bundle patch
+- insert:
+    - id: fish-mouth
+      name: dsh-fish-mouth
+      config: {}
