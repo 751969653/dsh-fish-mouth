@@ -5,7 +5,8 @@
 以前「说话」只在 QQ 会话里能用——因为那是 SurfCore 的 MCP 工具 `voice_say`。装上这个插件之后：
 
 - **任何会话都能发声**：B站、网页、其它插件，调 `mouth_speak` 就行；
-- **设置里多一页「小鱼嘴巴」**：音色、默认情绪、情绪强度、句尾补静音、端口、SnowLuma 投递，全都可以点；
+- **一个插件养好几张嘴**：每张嘴自己的音色、自己的输出目录、自己的 QQ 投递目标（养多个角色不用装第二遍）；
+- **设置里多一页「小鱼嘴巴」**：音色、补静音、端口、SnowLuma 投递都能点，试听合完直接在页面里播；
 - **本机多一个 OpenAI 兼容接口**：`POST /v1/audio/speech`，只认 openai tts 协议的东西（AuraLife 之类）可以直接指过来。
 
 ## 它靠什么说话
@@ -21,13 +22,41 @@ mouth_speak  ──►  voxd 127.0.0.1:8767  ──►  Breeze 适配器 127.0.0
 
 | 工具 | 做什么 |
 | --- | --- |
-| `mouth_speak` | 说一句话 → 落盘 wav；`deliver=true` 时当语音条发到 QQ |
-| `mouth_status` | 语音链通不通、音色、端口、最近一次的文件、能不能发 QQ |
+| `mouth_speak` | 说一句话 → 落盘 wav，返回可播 `url`；`deliver=true` 时当语音条发到 QQ |
+| `mouth_status` | 语音链通不通、默认嘴、每张嘴的音色、端口、最近一次的文件、能不能发 QQ |
 | `mouth_voices` | 列出 voxd 里能用的音色 |
 
 情绪词表与 voxd 的 `TAG_TABLE` 一致：`笑 / 开心 / 兴奋 / 温柔 / 小声 / 敷衍 / 不耐烦 / 认真 / 惊讶 / 叹气 / 难过 / 平静`；「傲娇」「撒娇」「吐槽」这类会自动归到最接近的一个。
 
 **情绪不设默认值**：该用什么语气，是她说这句话的那一刻判断的，跟着每次调用传进来（设置页只管「试听语气」和「强度」）。以前那种「在设置里选一个默认情绪」的做法等于让她每句话都端着同一种腔调，是错的。
+
+## 多张嘴
+
+养了好几个角色、但她们共用同一条语音链时，不用装第二份插件：在设置页「谁在说」里加几行就行。
+
+```json
+{
+  "mouths": [
+    { "id": "dayu", "label": "大肥鱼", "voice": "breeze", "deliverTo": "private:751969653" },
+    { "id": "huayan", "label": "花颜", "voice": "huayan", "deliverTo": "" }
+  ],
+  "defaultMouth": "dayu"
+}
+```
+
+- 调用时用名字或 id 指定：`mouth_speak({ text: "…", mouth: "花颜" })`；不传就用 `defaultMouth`（再没有就第一张）。
+- 每张嘴的音频落在 `~/.dsh/fish-mouth/voice-out/<id>/`，互不覆盖；`default` 那张放在 `voice-out/` 根下。
+- 每张嘴可以有自己的 `voxdBaseUrl`（比如另一个端口的第二套引擎），留空用顶层的。
+- `mouths` 为空时插件自动合成一张 `{ id: "default", label: "默认" }`，老配置照旧能用。
+- 名字写错会直接报「没有这张嘴：X（现有：…）」，不会悄悄换成别人。
+
+## 试听与回放
+
+试听（以及 `mouth_speak` 的返回）都给一个**同源可播 URL**，不用自己去翻 wav 文件：
+
+- `GET /api/fish-mouth/file?f=<name>.wav` —— 设置页里 `<audio>` 用的就是这个；
+- `GET /files/<name>.wav` —— 本机 HTTP 服务上的同一份音频；
+- `GET /last.wav` —— 最近一次合成。
 
 ## 本机接口
 
@@ -35,15 +64,14 @@ mouth_speak  ──►  voxd 127.0.0.1:8767  ──►  Breeze 适配器 127.0.0
 # 活着吗
 curl http://127.0.0.1:8790/health
 
-# 说一句（OpenAI 兼容）
+# 说一句（OpenAI 兼容；mouth 可选）
 curl -X POST http://127.0.0.1:8790/v1/audio/speech \
   -H 'content-type: application/json' \
-  -d '{"input":"喂，听得到吗？","voice":"breeze","emotion":"温柔"}' \
+  -d '{"input":"喂，听得到吗？","voice":"breeze","emotion":"温柔","mouth":"花颜"}' \
   --output hi.wav
 ```
 
-- `POST /speak` 返回 JSON（含落盘路径、时长、字节数）
-- `GET /last.wav` 拿最近一次合成
+- `POST /speak` 返回 JSON（落盘路径、时长、字节数、`url`、`mouth`）
 - 情绪标签通过 `x-voice-emotion` 头返回（中文，已 URL 编码）
 
 ## 配置
@@ -51,8 +79,9 @@ curl -X POST http://127.0.0.1:8790/v1/audio/speech \
 设置页写盘到 `~/.dsh/fish-mouth/config.json`，字段与 `index.js` 的 `Config` 一一对应。几个值得注意的：
 
 - `padMs`（默认 300）：Breeze 的音频末尾不留白，补一小段静音才不会被听成「话没说完」。必须补在拿到音频之后——voxd 有缓存，补在适配器里会时有时无。
-- `emotion` / `intensity`：情绪经 voxd 翻成 `instruct`，是**真的**会改语气，不是标签。
+- `intensity`（默认 0.7）：只在这次调用带了情绪时才生效，>0.85 会加「情绪更强烈一些」，<0.35 会加「克制一些」。
 - `deliverTo`：`private:QQ号` 或 `group:群号`；`snowlumaToken` 留空会自动从 SnowLuma 的 OneBot 配置里摸。
+- 测试时可以设 `FISH_MOUTH_NO_SAVE=1`，插件就不会把测试参数写回真配置。
 
 ## 依赖
 

@@ -42,6 +42,15 @@ window.__ModuleLoader__.load({
       fontSize: 13,
     }
     const hint = { opacity: 0.55, fontSize: 12, marginTop: 6 }
+    const btnStyle = {
+      padding: '5px 10px',
+      borderRadius: 8,
+      border: `1px solid ${line}`,
+      background: 'transparent',
+      color: 'inherit',
+      cursor: 'pointer',
+      fontSize: 12,
+    }
     const sectionTitle = { fontSize: 13, fontWeight: 600, margin: '0 0 6px', opacity: 0.9 }
     const badge = (ok, text) => ({
       display: 'inline-flex',
@@ -136,7 +145,7 @@ window.__ModuleLoader__.load({
     }
 
     function Panel() {
-      const [state, setState] = React.useState({ cfg: null, status: null, emotions: [], note: '', busy: '' })
+      const [state, setState] = React.useState({ cfg: null, status: null, emotions: [], note: '', busy: '', tryEmotion: '', tryMouth: '', lastAudio: null })
       const [error, setError] = React.useState('')
 
       const load = async () => {
@@ -179,11 +188,20 @@ window.__ModuleLoader__.load({
       const listen = async () => {
         setState((prev) => ({ ...prev, busy: '正在合成…' }))
         try {
-          const data = await jpost('/test', { text: '喂，听得到吗？本鲸在写代码呢。', emotion: state.tryEmotion || '' })
-          if (data.audio) {
-            const audio = new Audio(data.audio)
-            audio.play().catch(() => {})
-          }
+          const data = await jpost('/test', {
+            text: '喂，听得到吗？本鲸在写代码呢。',
+            emotion: state.tryEmotion || '',
+            mouth: state.tryMouth || '',
+          })
+          setState((prev) => ({
+            ...prev,
+            lastAudio: {
+              url: data.url || data.audio,
+              seconds: data.seconds,
+              emotion: data.emotion,
+              mouth: data.mouth,
+            },
+          }))
           flash(`合好了：${data.seconds}s${data.emotion ? ` · ${data.emotion}` : ''}（${data.elapsedMs}ms）`)
           await load()
         } catch (e) {
@@ -202,6 +220,13 @@ window.__ModuleLoader__.load({
       const emotionOptions = [{ value: '', label: '平时说话（不带情绪）' }].concat(
         (state.emotions.length ? state.emotions : ['笑', '开心', '温柔', '不耐烦']).map((name) => ({ value: name, label: name })),
       )
+      const mouths = Array.isArray(cfg.mouths) ? cfg.mouths : []
+      const mouthOptions = mouths.map((m) => ({ value: m.id, label: m.label || m.id }))
+      const saveMouths = (next) => patch({ mouths: next })
+      const editMouth = (index, key, value) => {
+        const next = mouths.map((m, i) => (i === index ? { ...m, [key]: value } : m))
+        saveMouths(next)
+      }
 
       return h(
         'div',
@@ -260,8 +285,42 @@ window.__ModuleLoader__.load({
                 },
               }),
             ),
+            mouthOptions.length > 1
+              ? h(
+                  'span',
+                  { style: { display: 'flex', alignItems: 'center', gap: 6, width: 180 } },
+                  h('span', { style: { ...hint, whiteSpace: 'nowrap' } }, '哪张嘴'),
+                  h(Select, {
+                    value: state.tryMouth || st?.defaultMouth || '',
+                    options: mouthOptions,
+                    onSave: (v) => {
+                      setState((prev) => ({ ...prev, tryMouth: v }))
+                      return null
+                    },
+                  }),
+                )
+              : null,
             state.note ? h('span', { style: { fontSize: 12, opacity: 0.7 } }, state.note) : null,
           ),
+          state.lastAudio
+            ? h(
+                'div',
+                { style: { marginTop: 10 } },
+                h('audio', {
+                  controls: true,
+                  autoPlay: true,
+                  src: state.lastAudio.url,
+                  style: { width: '100%', maxWidth: 420, height: 34 },
+                }),
+                h(
+                  'p',
+                  { style: hint },
+                  `${state.lastAudio.mouth || st?.defaultMouth || '默认'} · ${state.lastAudio.seconds}s` +
+                    `${state.lastAudio.emotion ? ` · ${state.lastAudio.emotion}` : ''} · `,
+                  h('a', { href: state.lastAudio.url, target: '_blank', rel: 'noreferrer', style: { color: 'inherit' } }, '在新标签打开'),
+                ),
+              )
+            : null,
         ),
 
         h(
@@ -283,7 +342,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: rowStyle },
-            h('span', { style: labelStyle }, '音色'),
+            h('span', { style: labelStyle }, '默认音色'),
             h(Text, { value: cfg.voice, placeholder: 'breeze', onSave: (v) => patch({ voice: v }) }),
           ),
           h(
@@ -304,6 +363,69 @@ window.__ModuleLoader__.load({
             h(Text, { value: String(cfg.padMs ?? 300), onSave: (v) => patch({ padMs: Number(v) || 0 }) }),
           ),
           h('p', { style: hint }, 'Breeze 的音频末尾不留白，补一小段静音才不会被听成「话没说完」。'),
+        ),
+
+        h(
+          'div',
+          { style: box },
+          h('p', { style: sectionTitle }, '谁在说（多张嘴）'),
+          h(
+            'p',
+            { style: hint },
+            '养几个角色就在这里写几张嘴，各自用各自的音色；工具调用时 mouth 填名字，不填就用下面选的「默认」。',
+          ),
+          mouths.map((m, index) =>
+            h(
+              'div',
+              { key: `${m.id}-${index}`, style: { ...rowStyle, gap: 8, flexWrap: 'wrap', justifyContent: 'flex-start' } },
+              h('span', { style: labelStyle }, `#${index + 1}`),
+              h(Text, { value: m.label, placeholder: '小肥鱼', onSave: (v) => editMouth(index, 'label', v) }),
+              h('span', { style: labelStyle }, '音色'),
+              h(Text, { value: m.voice, placeholder: cfg.voice || 'breeze', onSave: (v) => editMouth(index, 'voice', v) }),
+              h('span', { style: labelStyle }, '发 QQ 到'),
+              h(Text, {
+                value: m.deliverTo,
+                placeholder: 'private:751969653',
+                onSave: (v) => editMouth(index, 'deliverTo', v),
+              }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  onClick: () => saveMouths(mouths.filter((_, i) => i !== index)),
+                  style: btnStyle,
+                },
+                '删掉',
+              ),
+            ),
+          ),
+          h(
+            'div',
+            { style: { ...rowStyle, justifyContent: 'flex-start', gap: 10, marginTop: 8 } },
+            h(
+              'button',
+              {
+                type: 'button',
+                onClick: () =>
+                  saveMouths(mouths.concat([{ id: '', label: '', voice: cfg.voice || 'breeze', voxdBaseUrl: '', deliverTo: '' }])),
+                style: btnStyle,
+              },
+              '再加一张嘴',
+            ),
+            mouths.length > 1
+              ? h(
+                  'span',
+                  { style: { display: 'flex', alignItems: 'center', gap: 6, width: 200 } },
+                  h('span', { style: labelStyle }, '默认'),
+                  h(Select, {
+                    value: cfg.defaultMouth || mouths[0]?.id || '',
+                    options: mouthOptions,
+                    onSave: (v) => patch({ defaultMouth: v }),
+                  }),
+                )
+              : null,
+          ),
+          h('p', { style: hint }, `每张嘴的输出放在 ${cfg.outDir}\\<嘴的名字>\\ 下，互不覆盖。`),
         ),
 
         h(
