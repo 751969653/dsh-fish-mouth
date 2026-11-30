@@ -585,7 +585,15 @@ export function apply(ctx, config) {
         handlers: {
           status: async () => {
             const info = await status()
-            return { voxd: info.voxd, voice: info.voice, port: info.serverPort, lastFile: info.lastFile }
+            return {
+              voxd: info.voxd,
+              voice: info.voice,
+              port: info.serverPort,
+              mouth: info.defaultMouth,
+              defaultMouth: info.defaultMouth,
+              mouths: info.mouths,
+              lastFile: info.lastFile,
+            }
           },
           voices: () => listVoices(cfg.voxdBaseUrl),
           speak: async (args) => speakText(args),
