@@ -1,6 +1,6 @@
 {
   "name": "dsh-fish-mouth",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "Give DSH a voice: wrap the local voxd + Breeze speech chain into tools, an OpenAI-compatible /v1/audio/speech endpoint, and a settings page.",
   "license": "MIT",

@@ -40,6 +40,7 @@ window.__ModuleLoader__.load({
       background: 'transparent',
       color: 'inherit',
       fontSize: 13,
+      boxSizing: 'border-box',
     }
     const hint = { opacity: 0.55, fontSize: 12, marginTop: 6 }
     const btnStyle = {
@@ -96,7 +97,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Text({ value, onSave, placeholder, type }) {
+    function Text({ value, onSave, placeholder, type, style }) {
       const [draft, setDraft] = React.useState(value ?? '')
       React.useEffect(() => setDraft(value ?? ''), [value])
       return h('input', {
@@ -107,17 +108,17 @@ window.__ModuleLoader__.load({
         onBlur: () => {
           if (draft !== (value ?? '')) onSave(draft)
         },
-        style: inputStyle,
+        style: style ? { ...inputStyle, ...style } : inputStyle,
       })
     }
 
-    function Select({ value, options, onSave }) {
+    function Select({ value, options, onSave, style }) {
       return h(
         'select',
         {
           value: value ?? '',
           onChange: (e) => onSave(e.target.value),
-          style: { ...inputStyle, width: 180 },
+          style: { ...inputStyle, width: 180, ...(style || {}) },
         },
         options.map((opt) => h('option', { key: opt.value, value: opt.value }, opt.label)),
       )
@@ -227,6 +228,17 @@ window.__ModuleLoader__.load({
         const next = mouths.map((m, i) => (i === index ? { ...m, [key]: value } : m))
         saveMouths(next)
       }
+      const mouthCard = {
+        borderTop: `1px solid ${line}`,
+        padding: '10px 0 12px',
+      }
+      const mouthGrid = {
+        display: 'grid',
+        gridTemplateColumns: '64px minmax(0, 320px)',
+        alignItems: 'center',
+        gap: '8px 12px',
+      }
+      const wideInput = { width: '100%', maxWidth: 320, boxSizing: 'border-box' }
 
       return h(
         'div',
@@ -274,10 +286,11 @@ window.__ModuleLoader__.load({
             ),
             h(
               'span',
-              { style: { display: 'flex', alignItems: 'center', gap: 6, width: 190 } },
+              { style: { display: 'flex', alignItems: 'center', gap: 6 } },
               h('span', { style: { ...hint, whiteSpace: 'nowrap' } }, '试听语气'),
               h(Select, {
                 value: state.tryEmotion || '',
+                style: { width: 140 },
                 options: emotionOptions,
                 onSave: (v) => {
                   setState((prev) => ({ ...prev, tryEmotion: v }))
@@ -288,10 +301,11 @@ window.__ModuleLoader__.load({
             mouthOptions.length > 1
               ? h(
                   'span',
-                  { style: { display: 'flex', alignItems: 'center', gap: 6, width: 180 } },
+                  { style: { display: 'flex', alignItems: 'center', gap: 6 } },
                   h('span', { style: { ...hint, whiteSpace: 'nowrap' } }, '哪张嘴'),
                   h(Select, {
                     value: state.tryMouth || st?.defaultMouth || '',
+                    style: { width: 140 },
                     options: mouthOptions,
                     onSave: (v) => {
                       setState((prev) => ({ ...prev, tryMouth: v }))
@@ -377,31 +391,63 @@ window.__ModuleLoader__.load({
           mouths.map((m, index) =>
             h(
               'div',
-              { key: `${m.id}-${index}`, style: { ...rowStyle, gap: 8, flexWrap: 'wrap', justifyContent: 'flex-start' } },
-              h('span', { style: labelStyle }, `#${index + 1}`),
-              h(Text, { value: m.label, placeholder: '小肥鱼', onSave: (v) => editMouth(index, 'label', v) }),
-              h('span', { style: labelStyle }, '音色'),
-              h(Text, { value: m.voice, placeholder: cfg.voice || 'breeze', onSave: (v) => editMouth(index, 'voice', v) }),
-              h('span', { style: labelStyle }, '发 QQ 到'),
-              h(Text, {
-                value: m.deliverTo,
-                placeholder: 'private:751969653',
-                onSave: (v) => editMouth(index, 'deliverTo', v),
-              }),
+              { key: `${m.id}-${index}`, style: mouthCard },
               h(
-                'button',
-                {
-                  type: 'button',
-                  onClick: () => saveMouths(mouths.filter((_, i) => i !== index)),
-                  style: btnStyle,
-                },
-                '删掉',
+                'div',
+                { style: { display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 } },
+                h('span', { style: { ...labelStyle, fontWeight: 600, minWidth: 22 } }, `#${index + 1}`),
+                h(Text, {
+                  value: m.label,
+                  placeholder: '小肥鱼',
+                  style: { width: 200 },
+                  onSave: (v) => editMouth(index, 'label', v),
+                }),
+                h(
+                  'span',
+                  { style: { ...labelStyle, fontSize: 11, opacity: 0.45 } },
+                  m.id ? `id: ${m.id}` : '（用名字当 id）',
+                ),
+                h('span', { style: { flex: 1 } }),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    onClick: () => saveMouths(mouths.filter((_, i) => i !== index)),
+                    style: { ...btnStyle, borderColor: 'rgba(217,83,79,.45)', color: '#d9534f' },
+                  },
+                  '删掉',
+                ),
+              ),
+              h(
+                'div',
+                { style: mouthGrid },
+                h('span', { style: labelStyle }, '音色'),
+                h(Text, {
+                  value: m.voice,
+                  placeholder: cfg.voice || 'breeze',
+                  style: wideInput,
+                  onSave: (v) => editMouth(index, 'voice', v),
+                }),
+                h('span', { style: labelStyle }, '发 QQ 到'),
+                h(Text, {
+                  value: m.deliverTo,
+                  placeholder: 'private:751969653（留空就只出声不发）',
+                  style: wideInput,
+                  onSave: (v) => editMouth(index, 'deliverTo', v),
+                }),
+                h('span', { style: labelStyle }, '地址'),
+                h(Text, {
+                  value: m.voxdBaseUrl,
+                  placeholder: '跟默认一样就留空',
+                  style: wideInput,
+                  onSave: (v) => editMouth(index, 'voxdBaseUrl', v),
+                }),
               ),
             ),
           ),
           h(
             'div',
-            { style: { ...rowStyle, justifyContent: 'flex-start', gap: 10, marginTop: 8 } },
+            { style: { ...rowStyle, justifyContent: 'flex-start', gap: 10, marginTop: 10, borderTop: `1px solid ${line}`, paddingTop: 12 } },
             h(
               'button',
               {
@@ -415,7 +461,7 @@ window.__ModuleLoader__.load({
             mouths.length > 1
               ? h(
                   'span',
-                  { style: { display: 'flex', alignItems: 'center', gap: 6, width: 200 } },
+                  { style: { display: 'flex', alignItems: 'center', gap: 6 } },
                   h('span', { style: labelStyle }, '默认'),
                   h(Select, {
                     value: cfg.defaultMouth || mouths[0]?.id || '',
@@ -425,7 +471,11 @@ window.__ModuleLoader__.load({
                 )
               : null,
           ),
-          h('p', { style: hint }, `每张嘴的输出放在 ${cfg.outDir}\\<嘴的名字>\\ 下，互不覆盖。`),
+          h(
+            'p',
+            { style: { ...hint, marginTop: 8 } },
+            `每张嘴的音频放在 ${st?.outDir || '~/.dsh/fish-mouth/voice-out'}\\<嘴的名字>\\ 下，互不覆盖。`,
+          ),
         ),
 
         h(
