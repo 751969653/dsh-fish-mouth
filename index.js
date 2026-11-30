@@ -31,8 +31,7 @@ export const Config = z.object({
   enabled: z.boolean().default(true).description('启用这张嘴（关掉后工具仍注册但会拒绝出声）'),
   voxdBaseUrl: z.string().default('http://127.0.0.1:8767').description('voxd 地址（SurfCore 的语音编排服务）'),
   voice: z.string().default('breeze').description('音色：breeze = 机灵版（默认）；也可填 voxd /v1/voices 里的其它名字'),
-  emotion: z.string().default('').description('默认情绪：笑/开心/兴奋/温柔/小声/敷衍/不耐烦/认真/惊讶/叹气/难过/平静，留空=平时说话'),
-  intensity: z.number().default(0.7).description('情绪强度 0–1：越高越外放，0.85 以上 voxd 会再加一句「情绪更强烈一些」'),
+  intensity: z.number().default(0.7).description('情绪强度 0–1：只在这一次调用带了情绪时生效，越高越外放'),
   rate: z.number().default(1).description('语速倍率'),
   pitch: z.number().default(0).description('音高偏移（半音）'),
   padMs: z.number().default(300).description('句尾补多少毫秒静音（Breeze 不留白，太短听着像被掐断）'),
@@ -58,7 +57,6 @@ const FALLBACK_DEFAULTS = {
   enabled: true,
   voxdBaseUrl: 'http://127.0.0.1:8767',
   voice: 'breeze',
-  emotion: '',
   intensity: 0.7,
   rate: 1,
   pitch: 0,
@@ -91,7 +89,9 @@ export function apply(ctx, config) {
   let cfg = { ...FALLBACK_DEFAULTS, ...(config ?? {}), ...readCfgFile() }
   const applyConfig = (next) => {
     cfg = { ...FALLBACK_DEFAULTS, ...cfg, ...(next ?? {}) }
-    if (!VOICE_TAGS.includes(cfg.emotion)) cfg.emotion = resolveVoiceTag(cfg.emotion)
+    // 情绪不设默认值：该说成什么语气，由说话的这一刻自己判断，跟着每次调用传进来。
+    // 老配置里如果留着 emotion，直接丢掉，免得它悄悄套在每一句话上。
+    delete cfg.emotion
     cfg.intensity = Math.min(1, Math.max(0, Number(cfg.intensity) || 0))
     cfg.padMs = Math.min(3000, Math.max(0, Number(cfg.padMs) || 0))
     cfg.serverPort = Math.min(65535, Math.max(1024, Number(cfg.serverPort) || 8790))
@@ -136,7 +136,7 @@ export function apply(ctx, config) {
     const content = String(text ?? '').trim()
     if (!content) throw new Error('没有要说的内容')
     if (content.length > 300) throw new Error(`太长了（${content.length} 字）：voxd 一次最多 300 字，分几句说`)
-    const tag = resolveVoiceTag(emotion || cfg.emotion)
+    const tag = resolveVoiceTag(emotion)
     const result = await synthesize({
       baseUrl: cfg.voxdBaseUrl,
       text: content,
@@ -171,7 +171,7 @@ export function apply(ctx, config) {
       voxdBaseUrl: cfg.voxdBaseUrl,
       voice: cfg.voice,
       voices,
-      emotion: cfg.emotion || '',
+      emotionMode: 'caller',
       serverPort: cfg.serverEnabled === false ? null : cfg.serverPort,
       stateDir,
       outDir,
@@ -204,6 +204,7 @@ export function apply(ctx, config) {
         description:
           '用她自己的声音说一句话：合成成 wav，落盘，必要时当语音条发到 QQ。' +
           '想在网页/B站会话里「出声」、或需要递一个音频文件给别的工具时用它。' +
+          '语气由说这句话的此刻决定——想带情绪就传 emotion，不传就是平常说话。' +
           'deliver=true 会真的发到 QQ（默认发给配置里的 deliverTo）。',
         parameters: {
           type: 'object',
@@ -211,7 +212,8 @@ export function apply(ctx, config) {
             text: { type: 'string', description: '要说的话（1–300 字，口语一点）' },
             emotion: {
               type: 'string',
-              description: '情绪：笑/开心/兴奋/温柔/小声/敷衍/不耐烦/认真/惊讶/叹气/难过/平静（傲娇这类会自动归到最接近的）',
+              description:
+                '这一次要说的语气：笑/开心/兴奋/温柔/小声/敷衍/不耐烦/认真/惊讶/叹气/难过/平静（傲娇这类会自动归到最接近的）；不传＝平常说话',
             },
             deliver: { type: 'boolean', description: 'true = 同时发到 QQ（需要配置 SnowLuma 与 deliverTo）' },
             to: { type: 'string', description: '只这一次的投递目标：private:QQ号 或 group:群号' },

@@ -179,7 +179,7 @@ window.__ModuleLoader__.load({
       const listen = async () => {
         setState((prev) => ({ ...prev, busy: '正在合成…' }))
         try {
-          const data = await jpost('/test', { text: '喂，听得到吗？本鲸在写代码呢。' })
+          const data = await jpost('/test', { text: '喂，听得到吗？本鲸在写代码呢。', emotion: state.tryEmotion || '' })
           if (data.audio) {
             const audio = new Audio(data.audio)
             audio.play().catch(() => {})
@@ -228,7 +228,7 @@ window.__ModuleLoader__.load({
           st?.lastFile ? h('p', { style: hint }, `最近一次：${st.lastFile}`) : null,
           h(
             'div',
-            { style: { marginTop: 10, display: 'flex', gap: 10, alignItems: 'center' } },
+            { style: { marginTop: 10, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' } },
             h(
               'button',
               {
@@ -246,6 +246,19 @@ window.__ModuleLoader__.load({
                 },
               },
               state.busy || '试听一句',
+            ),
+            h(
+              'span',
+              { style: { display: 'flex', alignItems: 'center', gap: 6, width: 190 } },
+              h('span', { style: { ...hint, whiteSpace: 'nowrap' } }, '试听语气'),
+              h(Select, {
+                value: state.tryEmotion || '',
+                options: emotionOptions,
+                onSave: (v) => {
+                  setState((prev) => ({ ...prev, tryEmotion: v }))
+                  return null
+                },
+              }),
             ),
             state.note ? h('span', { style: { fontSize: 12, opacity: 0.7 } }, state.note) : null,
           ),
@@ -276,14 +289,13 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: rowStyle },
-            h('span', { style: labelStyle }, '默认情绪'),
-            h(Select, { value: cfg.emotion || '', options: emotionOptions, onSave: (v) => patch({ emotion: v }) }),
-          ),
-          h(
-            'div',
-            { style: rowStyle },
             h('span', { style: labelStyle }, '情绪强度'),
             h(Slider, { value: cfg.intensity ?? 0.7, min: 0, max: 1, step: 0.05, onSave: (v) => patch({ intensity: v }) }),
+          ),
+          h(
+            'p',
+            { style: hint },
+            '这里不设「默认情绪」——该用什么语气，是她说这句话的那一刻自己判断的，每次调用带 emotion 就行；这个强度只在带了情绪时生效。',
           ),
           h(
             'div',
