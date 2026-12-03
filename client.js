@@ -145,6 +145,143 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // 语音链：voxd（8767）+ Breeze 适配器（8770），由本插件负责拉起与停止。
+    function StackBox({ cfg, patch }) {
+      const [stack, setStack] = React.useState(null)
+      const [busy, setBusy] = React.useState('')
+      const [err, setErr] = React.useState('')
+
+      const refresh = async () => {
+        try {
+          const data = await jget('/stack')
+          setStack(data.stack)
+          setErr('')
+        } catch (e) {
+          setErr(String(e.message || e))
+        }
+      }
+
+      React.useEffect(() => {
+        refresh()
+      }, [])
+
+      const act = async (action) => {
+        setBusy(action)
+        try {
+          const data = await jpost('/stack', { action })
+          setStack(data.stack)
+          setErr(data.ok ? '' : String(data.detail || data.message || '没成功'))
+        } catch (e) {
+          setErr(String(e.message || e))
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const dot = (up) => h('span', {
+        style: {
+          display: 'inline-block',
+          width: 8,
+          height: 8,
+          borderRadius: 4,
+          marginRight: 6,
+          background: up ? '#2ea043' : '#d04b4b',
+        },
+      })
+      const who = (row) => {
+        if (!row) return ''
+        if (row.listening && row.ours) return '在跑（本插件起的）'
+        if (row.listening) return '在跑（别的进程起的）'
+        return '没在跑'
+      }
+
+      return h(
+        'div',
+        { style: box },
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
+          h('p', { style: { ...sectionTitle, margin: 0 } }, '语音链（这个插件自己管）'),
+          h(
+            'div',
+            { style: { display: 'flex', gap: 8 } },
+            h('button', { type: 'button', style: btnStyle, onClick: refresh, disabled: !!busy }, '刷新'),
+            h(
+              'button',
+              { type: 'button', style: btnStyle, onClick: () => act('start'), disabled: !!busy },
+              busy === 'start' ? '启动中…' : '启动',
+            ),
+            h(
+              'button',
+              { type: 'button', style: btnStyle, onClick: () => act('restart'), disabled: !!busy },
+              busy === 'restart' ? '重启中…' : '重启',
+            ),
+            h('button', { type: 'button', style: btnStyle, onClick: () => act('stop'), disabled: !!busy }, '停止'),
+          ),
+        ),
+        h(
+          'div',
+          { style: { ...rowStyle, justifyContent: 'flex-start', gap: 18, flexWrap: 'wrap' } },
+          h('span', { style: labelStyle }, dot(stack?.voxd?.listening), `voxd 8767：${who(stack?.voxd)}`),
+          h('span', { style: labelStyle }, dot(stack?.adapter?.listening), `适配器 ${cfg.adapterPort || 8770}：${who(stack?.adapter)}`),
+        ),
+        err ? h('div', { style: { fontSize: 12, color: '#d04b4b', margin: '4px 0' } }, err) : null,
+        h(
+          'div',
+          { style: rowStyle },
+          h('span', { style: labelStyle }, '没在跑时自动拉起'),
+          h(Switch, { on: cfg.autoStartStack !== false, onChange: (v) => patch({ autoStartStack: v }) }),
+        ),
+        h(
+          'div',
+          { style: rowStyle },
+          h('span', { style: labelStyle }, 'voxd 目录'),
+          h(Text, { value: cfg.voxdDir, placeholder: '含 .venv 与 config.toml 的目录', onSave: (v) => patch({ voxdDir: v }) }),
+        ),
+        h(
+          'div',
+          { style: rowStyle },
+          h('span', { style: labelStyle }, 'voxd 的 Python'),
+          h(Text, { value: cfg.voxdPython, placeholder: '留空＝<voxd 目录>/.venv/Scripts/pythonw.exe', onSave: (v) => patch({ voxdPython: v }) }),
+        ),
+        h(
+          'div',
+          { style: rowStyle },
+          h('span', { style: labelStyle }, '适配器端口'),
+          h(Text, { value: String(cfg.adapterPort ?? 8770), onSave: (v) => patch({ adapterPort: Number(v) || 8770 }) }),
+        ),
+        h(
+          'div',
+          { style: rowStyle },
+          h('span', { style: labelStyle }, 'Breeze API Key'),
+          h(Text, {
+            value: cfg.breezeApiKey,
+            type: 'password',
+            placeholder: 'brz_…（只存本机，不进 git）',
+            onSave: (v) => patch({ breezeApiKey: v }),
+          }),
+        ),
+        h(
+          'div',
+          { style: rowStyle },
+          h('span', { style: labelStyle }, 'Breeze 音色 id'),
+          h(Text, { value: cfg.breezeVoiceId, onSave: (v) => patch({ breezeVoiceId: v }) }),
+        ),
+        h(
+          'div',
+          { style: rowStyle },
+          h('span', { style: labelStyle }, 'Breeze 代理'),
+          h(Text, { value: cfg.breezeProxy, placeholder: '留空＝直连', onSave: (v) => patch({ breezeProxy: v }) }),
+        ),
+        h(
+          'p',
+          { style: hint },
+          '适配器脚本来自插件目录的 stack/adapter.mjs，运行时复制到数据目录、密钥写进那里的 config.json。' +
+            '如果 SurfCore 的 watchdog 先把它俩拉起来了，这里会显示「别的进程起的」，不会起第二个。',
+        ),
+      )
+    }
+
     function Panel() {
       const [state, setState] = React.useState({ cfg: null, status: null, emotions: [], note: '', busy: '', tryEmotion: '', tryMouth: '', lastAudio: null })
       const [error, setError] = React.useState('')
@@ -478,24 +615,7 @@ window.__ModuleLoader__.load({
           ),
         ),
 
-        h(
-          'div',
-          { style: box },
-          h('p', { style: sectionTitle }, '语音链'),
-          h(
-            'div',
-            { style: rowStyle },
-            h('span', { style: labelStyle }, '没在跑时自动拉起'),
-            h(Switch, { on: cfg.autoStartStack !== false, onChange: (v) => patch({ autoStartStack: v }) }),
-          ),
-          h(
-            'div',
-            { style: rowStyle },
-            h('span', { style: labelStyle }, '启动脚本'),
-            h(Text, { value: cfg.startScript, onSave: (v) => patch({ startScript: v }) }),
-          ),
-          h('p', { style: hint }, 'voxd（8767）是 pythonw 起的独立进程，DSH 重启不会带着它；这里会顺手把它叫醒。'),
-        ),
+        h(StackBox, { cfg, patch }),
 
         h(
           'div',

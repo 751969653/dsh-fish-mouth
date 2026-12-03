@@ -7,11 +7,11 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import z from '@deepseek-ai/schemastery'
 
 import {
   VOICE_TAGS,
-  createStackStarter,
   deliverToQq,
   expandHome,
   findSnowlumaToken,
@@ -23,6 +23,7 @@ import {
   synthesize,
   wavSeconds,
 } from './lib/mouth.js'
+import { DEFAULT_VOXD_DIR, createStack } from './lib/stack.js'
 import { startServer } from './lib/server.js'
 
 export const inject = ['tools', 'webServer']
@@ -49,11 +50,16 @@ export const Config = z.object({
   pitch: z.number().default(0).description('音高偏移（半音）'),
   padMs: z.number().default(300).description('句尾补多少毫秒静音（Breeze 不留白，太短听着像被掐断）'),
   keepFiles: z.number().default(60).description('本机最多留多少个历史 wav'),
-  autoStartStack: z.boolean().default(true).description('voxd 没在听时自动拉起语音链（start-voice.cjs）'),
-  startScript: z
-    .string()
-    .default('C:/Users/jiang/surfcore/state/voice-breeze/start-voice.cjs')
-    .description('语音链启动脚本（SurfCore 那份 start-voice.cjs）'),
+  autoStartStack: z.boolean().default(true).description('语音链不在时自动拉起（voxd + 适配器，由本插件负责）'),
+  stackConfig: z.boolean().default(false).description('（旧字段，保留兼容）'),
+  voxdDir: z.string().default(DEFAULT_VOXD_DIR).description('voxd 目录（含 .venv 与 config.toml）'),
+  voxdPython: z.string().default('').description('voxd 用的 python 可执行文件，留空则用 <voxdDir>/.venv/Scripts/pythonw.exe'),
+  adapterPort: z.number().default(8770).description('Breeze 适配器端口'),
+  breezeApiKey: z.string().default('').description('Breeze API Key（brz_ 开头；只写进本机数据目录，不进仓库）'),
+  breezeVoiceId: z.string().default('voc_u3nxkd5578wc').description('Breeze 音色 id'),
+  breezeModelId: z.string().default('breeze-tts-2').description('Breeze 模型 id'),
+  breezeProxy: z.string().default('http://127.0.0.1:7897').description('访问 Breeze 用的本机代理，留空=直连'),
+  startScript: z.string().default('').description('（旧字段，不再使用：语音链改由本插件自己拉起）'),
   serverEnabled: z.boolean().default(true).description('开本机 HTTP 服务（/v1/audio/speech，给别的进程用）'),
   serverPort: z.number().default(8790).description('本机 HTTP 端口'),
   snowlumaHttpUrl: z.string().default('http://127.0.0.1:3000').description('SnowLuma OneBot HTTP 地址（发语音条到 QQ 时用）'),
@@ -78,7 +84,15 @@ const FALLBACK_DEFAULTS = {
   padMs: 300,
   keepFiles: 60,
   autoStartStack: true,
-  startScript: 'C:/Users/jiang/surfcore/state/voice-breeze/start-voice.cjs',
+  stackConfig: false,
+  voxdDir: DEFAULT_VOXD_DIR,
+  voxdPython: '',
+  adapterPort: 8770,
+  breezeApiKey: '',
+  breezeVoiceId: 'voc_u3nxkd5578wc',
+  breezeModelId: 'breeze-tts-2',
+  breezeProxy: 'http://127.0.0.1:7897',
+  startScript: '',
   serverEnabled: true,
   serverPort: 8790,
   snowlumaHttpUrl: 'http://127.0.0.1:3000',
@@ -197,11 +211,32 @@ export function apply(ctx, config) {
     }
   }
 
-  const ensureStack = createStackStarter({
-    baseUrl: cfg.voxdBaseUrl,
-    startScript: cfg.autoStartStack ? cfg.startScript : '',
-    log,
+  const stackDir = path.join(stateDir, 'stack')
+  // 仓库里的适配器源码（无密钥）；运行时复制到数据目录再跑，密钥写进数据目录的 config.json。
+  const sourceAdapter = fileURLToPath(new URL('./stack/adapter.mjs', import.meta.url))
+
+  const stack = createStack({ log })
+  const stackOptions = () => ({
+    stackDir,
+    sourceAdapter,
+    adapterPort: Number(cfg.adapterPort) || 8770,
+    voxdDir: expandHome(cfg.voxdDir) || DEFAULT_VOXD_DIR,
+    voxdPython: expandHome(cfg.voxdPython),
+    voxdBaseUrl: cfg.voxdBaseUrl,
+    breeze: {
+      apiKey: cfg.breezeApiKey,
+      voiceId: cfg.breezeVoiceId,
+      modelId: cfg.breezeModelId,
+      proxy: cfg.breezeProxy,
+    },
   })
+
+  const ensureStack = async () => {
+    const result = await stack.ensure(stackOptions())
+    if (!result.ok) log(`语音链没起来：${result.detail}`)
+    return result.ok
+  }
+  const stackStatus = () => stack.status(stackOptions())
 
   const snowlumaDirs = [
     'C:/Users/jiang/surfcore/state',
@@ -287,6 +322,7 @@ export function apply(ctx, config) {
         return { configured: Boolean(info.token), from: info.from, httpUrl: cfg.snowlumaHttpUrl }
       })(),
       autoStartStack: cfg.autoStartStack !== false,
+      stack: await stackStatus(),
     }
   }
 
@@ -391,6 +427,40 @@ export function apply(ctx, config) {
     'fish-mouth: voices tool',
   )
 
+  ctx.effect(
+    () =>
+      ctx.tools.register({
+        name: 'mouth_stack',
+        description:
+          '管这张嘴背后的语音链（voxd 8767 + Breeze 适配器 8770）。' +
+          'action="status" 看两个进程在不在、是不是本插件起的；"start" 拉起来；"stop" 停掉本插件起的；"restart" 重来一遍。',
+        parameters: {
+          type: 'object',
+          properties: { action: { type: 'string', enum: ['status', 'start', 'stop', 'restart'] } },
+          required: ['action'],
+          additionalProperties: false,
+        },
+        output: stringOutput,
+        execute: async (args) => {
+          if (args.action === 'start') {
+            const started = await stack.ensure(stackOptions())
+            return JSON.stringify({ ...started, stack: await stackStatus() })
+          }
+          if (args.action === 'stop') {
+            const stopped = await stack.stop(stackOptions())
+            return JSON.stringify({ ...stopped, stack: await stackStatus() })
+          }
+          if (args.action === 'restart') {
+            const stopped = await stack.stop(stackOptions())
+            const started = await stack.ensure(stackOptions())
+            return JSON.stringify({ stopped, ...started, stack: await stackStatus() })
+          }
+          return JSON.stringify(await stackStatus())
+        },
+      }),
+    'fish-mouth: stack tool',
+  )
+
   // ---------------- 设置页接口 /api/fish-mouth/* ----------------
 
   const WRITABLE = {
@@ -405,6 +475,13 @@ export function apply(ctx, config) {
     padMs: 'number',
     keepFiles: 'number',
     autoStartStack: 'boolean',
+    voxdDir: 'string',
+    voxdPython: 'string',
+    adapterPort: 'number',
+    breezeApiKey: 'string',
+    breezeVoiceId: 'string',
+    breezeModelId: 'string',
+    breezeProxy: 'string',
     startScript: 'string',
     serverEnabled: 'boolean',
     serverPort: 'number',
@@ -412,7 +489,7 @@ export function apply(ctx, config) {
     snowlumaToken: 'string',
     deliverTo: 'string',
   }
-  const SECRET_KEYS = new Set(['snowlumaToken'])
+  const SECRET_KEYS = new Set(['snowlumaToken', 'breezeApiKey'])
   const maskCfg = () => {
     const out = { ...cfg }
     for (const key of SECRET_KEYS) {
@@ -504,6 +581,21 @@ export function apply(ctx, config) {
         config: maskCfg(),
         status: await status(),
       })
+    }
+    if (req.method === 'GET' && route === '/stack') {
+      return sendJson(res, 200, { ok: true, stack: await stackStatus() })
+    }
+    if (req.method === 'POST' && route === '/stack') {
+      const body = await readBody(req)
+      const action = String(body.action ?? 'status')
+      if (action === 'start') return sendJson(res, 200, { ok: true, ...(await stack.ensure(stackOptions())), stack: await stackStatus() })
+      if (action === 'stop') return sendJson(res, 200, { ok: true, ...(await stack.stop(stackOptions())), stack: await stackStatus() })
+      if (action === 'restart') {
+        const stopped = await stack.stop(stackOptions())
+        const started = await stack.ensure(stackOptions())
+        return sendJson(res, 200, { ok: started.ok, stopped, ...started, stack: await stackStatus() })
+      }
+      return sendJson(res, 400, { ok: false, message: `action 只能是 start / stop / restart，收到 ${action}` })
     }
     if (req.method === 'GET' && route === '/voices') {
       try {
@@ -598,6 +690,16 @@ export function apply(ctx, config) {
           voices: () => listVoices(cfg.voxdBaseUrl),
           speak: async (args) => speakText(args),
           findFile: (name) => findWavByName(name),
+          stackAction: async (action) => {
+            if (action === 'stop') return stack.stop(stackOptions())
+            if (action === 'restart') {
+              const stopped = await stack.stop(stackOptions())
+              const started = await stack.ensure(stackOptions())
+              return { stopped, ...started, stack: await stackStatus() }
+            }
+            const started = await stack.ensure(stackOptions())
+            return { ...started, stack: await stackStatus() }
+          },
         },
       })
         .then((server) => {

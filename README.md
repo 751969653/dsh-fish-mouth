@@ -16,7 +16,11 @@ mouth_speak  ──►  voxd 127.0.0.1:8767  ──►  Breeze 适配器 127.0.0
 （本插件）        （编排 / 缓存 / 把情绪翻成 instruct）      （把 instruct 塞进 instructions）
 ```
 
-这两个进程由 SurfCore 的 `state/voice-breeze/start-voice.cjs` 拉起，DSH 重启不会带着它们。插件在合成前会探一下 8767，没在听就顺手叫醒（可在设置页关掉）。
+这两个进程现在**由本插件自己管**（2026-12-03 从 SurfCore 搬过来）：插件负责拉起、探活、就绪等待和停止，端口没变（8767 / 8770），所以 QQ 那边原有的调用一行都没改。
+
+- 适配器脚本放在插件目录的 `stack/adapter.mjs`，运行时复制到数据目录 `~/.dsh/fish-mouth/stack/`，**Breeze 的 key 只写进数据目录的 `config.json`，不进仓库**；
+- voxd 的源码和虚拟环境仍在原处（默认 `C:/Users/jiang/surfcore/state/voice-packs/voice-cloud`，可在设置里改），插件只负责启动它，不复制那 400MB 的运行时；
+- SurfCore 侧（`state/mcp/qq-meme.js`、`state/watchdog.cjs`）已经改成「探 8767 → 没在听就请插件 `POST /stack`」，不再自己 spawn `start-voice.cjs`。
 
 ## 工具
 
@@ -25,6 +29,7 @@ mouth_speak  ──►  voxd 127.0.0.1:8767  ──►  Breeze 适配器 127.0.0
 | `mouth_speak` | 说一句话 → 落盘 wav，返回可播 `url`；`deliver=true` 时当语音条发到 QQ |
 | `mouth_status` | 语音链通不通、默认嘴、每张嘴的音色、端口、最近一次的文件、能不能发 QQ |
 | `mouth_voices` | 列出 voxd 里能用的音色 |
+| `mouth_stack` | 管这条语音链：`status` / `start` / `stop` / `restart`（只停本插件自己起的进程） |
 
 情绪词表与 voxd 的 `TAG_TABLE` 一致：`笑 / 开心 / 兴奋 / 温柔 / 小声 / 敷衍 / 不耐烦 / 认真 / 惊讶 / 叹气 / 难过 / 平静`；「傲娇」「撒娇」「吐槽」这类会自动归到最接近的一个。
 
@@ -73,6 +78,7 @@ curl -X POST http://127.0.0.1:8790/v1/audio/speech \
 
 - `POST /speak` 返回 JSON（落盘路径、时长、字节数、`url`、`mouth`）
 - 情绪标签通过 `x-voice-emotion` 头返回（中文，已 URL 编码）
+- `POST /stack` `{"action":"start|stop|restart"}` —— 给本机其它进程用：声带归这个插件管，SurfCore 之类的只要叫一声
 
 ## 配置
 
@@ -81,11 +87,12 @@ curl -X POST http://127.0.0.1:8790/v1/audio/speech \
 - `padMs`（默认 300）：Breeze 的音频末尾不留白，补一小段静音才不会被听成「话没说完」。必须补在拿到音频之后——voxd 有缓存，补在适配器里会时有时无。
 - `intensity`（默认 0.7）：只在这次调用带了情绪时才生效，>0.85 会加「情绪更强烈一些」，<0.35 会加「克制一些」。
 - `deliverTo`：`private:QQ号` 或 `group:群号`；`snowlumaToken` 留空会自动从 SnowLuma 的 OneBot 配置里摸。
+- 语音链相关：`autoStartStack`（合成前发现没在听就自动拉起）、`voxdDir`（voxd 源码 + `.venv` 在哪）、`voxdPython`（留空＝用 `<voxdDir>/.venv/Scripts/pythonw.exe`，再找不到就试 PATH 里的 `pythonw.exe`）、`adapterPort`（默认 8770）、`breezeApiKey` / `breezeVoiceId` / `breezeModelId` / `breezeProxy`（只落地到数据目录，不进 git）。
 - 测试时可以设 `FISH_MOUTH_NO_SAVE=1`，插件就不会把测试参数写回真配置。
 
 ## 依赖
 
-零 npm 依赖，只要求 DSH 自带的 `@deepseek-ai/schemastery`（peer）。
+零 npm 依赖，只要求 DSH 自带的 `@deepseek-ai/schemastery`（peer）。语音链另需 voxd（Python，自带虚拟环境）与网络（Breeze 经由本机代理）。
 
 ## License
 
