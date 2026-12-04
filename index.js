@@ -25,6 +25,7 @@ import {
 } from './lib/mouth.js'
 import { DEFAULT_VOXD_DIR, createStack } from './lib/stack.js'
 import { startServer } from './lib/server.js'
+import { runDiagnostics, summarizeDiagnostics } from './lib/diagnose.js'
 
 export const inject = ['tools', 'webServer']
 
@@ -238,6 +239,25 @@ export function apply(ctx, config) {
   }
   const stackStatus = () => stack.status(stackOptions())
 
+  // 环境诊断：跑一次要 spawn python，所以缓存 15 秒；改配置/启停语音链后作废。
+  const DIAG_TTL = 15000
+  let diagCache = null
+  let diagAt = 0
+  const diagnose = async (force = false) => {
+    if (!force && diagCache && Date.now() - diagAt < DIAG_TTL) return diagCache
+    diagCache = await runDiagnostics({ cfg, stackDir, outDir })
+    diagAt = Date.now()
+    return diagCache
+  }
+  const dropDiagnose = () => {
+    diagCache = null
+    diagAt = 0
+  }
+  const diagBrief = async () => {
+    const diag = await diagnose(false)
+    return { ok: diag.ok, problems: diag.problems, warnings: diag.warnings, summary: summarizeDiagnostics(diag) }
+  }
+
   const snowlumaDirs = [
     'C:/Users/jiang/surfcore/state',
     'D:/开源项目/SnowLuma-v2.4.2-win-x64/config',
@@ -442,6 +462,7 @@ export function apply(ctx, config) {
         },
         output: stringOutput,
         execute: async (args) => {
+          dropDiagnose()
           if (args.action === 'start') {
             const started = await stack.ensure(stackOptions())
             return JSON.stringify({ ...started, stack: await stackStatus() })
@@ -459,6 +480,24 @@ export function apply(ctx, config) {
         },
       }),
     'fish-mouth: stack tool',
+  )
+
+  ctx.effect(
+    () =>
+      ctx.tools.register({
+        name: 'mouth_diagnose',
+        description:
+          '检查这张嘴现在缺什么：voxd 目录/它的 Python、voxd 端口、Breeze 适配器、Breeze API Key、目录权限、能不能发 QQ。' +
+          '只报告不安装。声音出不来、或者别人刚装完不知道缺什么时用。',
+        parameters: {
+          type: 'object',
+          properties: { force: { type: 'boolean', description: 'true = 跳过 15 秒缓存重新查' } },
+          additionalProperties: false,
+        },
+        output: stringOutput,
+        execute: async (args) => JSON.stringify(await diagnose(args?.force === true)),
+      }),
+    'fish-mouth: diagnose tool',
   )
 
   // ---------------- 设置页接口 /api/fish-mouth/* ----------------
@@ -569,6 +608,7 @@ export function apply(ctx, config) {
         changed.push(key)
       }
       applyConfig(next)
+      dropDiagnose()
       const writeError = saveCfgFile()
       const restartRequired = ['serverEnabled', 'serverPort'].some((key) => changed.includes(key))
         ? ['改了本机服务端口或开关，重启 DSH 之后才会生效']
@@ -585,9 +625,14 @@ export function apply(ctx, config) {
     if (req.method === 'GET' && route === '/stack') {
       return sendJson(res, 200, { ok: true, stack: await stackStatus() })
     }
+    if (req.method === 'GET' && route === '/diagnose') {
+      const force = ['1', 'true', 'yes'].includes(String(url.searchParams.get('force') ?? '').toLowerCase())
+      return sendJson(res, 200, { ok: true, diagnose: await diagnose(force) })
+    }
     if (req.method === 'POST' && route === '/stack') {
       const body = await readBody(req)
       const action = String(body.action ?? 'status')
+      dropDiagnose()
       if (action === 'start') return sendJson(res, 200, { ok: true, ...(await stack.ensure(stackOptions())), stack: await stackStatus() })
       if (action === 'stop') return sendJson(res, 200, { ok: true, ...(await stack.stop(stackOptions())), stack: await stackStatus() })
       if (action === 'restart') {
@@ -690,6 +735,10 @@ export function apply(ctx, config) {
           voices: () => listVoices(cfg.voxdBaseUrl),
           speak: async (args) => speakText(args),
           findFile: (name) => findWavByName(name),
+          diagnose: async () => {
+            const diag = await diagnose(false)
+            return { ok: diag.ok, problems: diag.problems, warnings: diag.warnings, summary: summarizeDiagnostics(diag) }
+          },
           stackAction: async (action) => {
             if (action === 'stop') return stack.stop(stackOptions())
             if (action === 'restart') {

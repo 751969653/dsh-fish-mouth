@@ -282,6 +282,110 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // 环境诊断：缺 voxd、缺 key、端口没起，都在这里说清楚。只报告，不替人装东西。
+    function DiagnoseBox() {
+      const [diag, setDiag] = React.useState(null)
+      const [busy, setBusy] = React.useState(false)
+      const [err, setErr] = React.useState('')
+      const [showAll, setShowAll] = React.useState(false)
+
+      const load = async (force) => {
+        setBusy(true)
+        try {
+          const data = await jget(`/diagnose${force ? '?force=1' : ''}`)
+          setDiag(data.diagnose)
+          setErr('')
+        } catch (e) {
+          setErr(String((e && e.message) || e))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      React.useEffect(() => {
+        load(false)
+      }, [])
+
+      const checks = (diag && diag.checks) || []
+      const bad = checks.filter((c) => c.status === 'fail' || c.status === 'warn')
+      const rest = checks.filter((c) => c.status === 'ok' || c.status === 'skip')
+      const shown = showAll ? checks : bad
+      const tone = (s) => (s === 'fail' ? '#d04b4b' : s === 'warn' ? '#c98700' : s === 'ok' ? '#2ea043' : 'inherit')
+      const word = (s) => (s === 'fail' ? '不通' : s === 'warn' ? '注意' : s === 'ok' ? '正常' : '跳过')
+      const head = diag
+        ? diag.ok
+          ? diag.warnings
+            ? '能用，有几处要注意'
+            : '全部正常'
+          : `${diag.problems} 项不通`
+        : busy
+          ? '检查中…'
+          : '还没检查'
+
+      return h(
+        'div',
+        { style: box },
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 } },
+          h('p', { style: { ...sectionTitle, margin: 0 } }, '环境诊断'),
+          h(
+            'div',
+            { style: { display: 'flex', gap: 8 } },
+            h(
+              'button',
+              { type: 'button', style: btnStyle, disabled: busy, onClick: () => load(true) },
+              busy ? '检查中…' : '重新检查',
+            ),
+            checks.length
+              ? h(
+                  'button',
+                  { type: 'button', style: btnStyle, onClick: () => setShowAll((v) => !v) },
+                  showAll ? '只看问题' : `看其它 ${rest.length} 项`,
+                )
+              : null,
+          ),
+        ),
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: 10, padding: '4px 0 2px' } },
+          h('span', { style: badge(diag ? diag.ok : false, '') }, head),
+          diag && diag.checkedAt
+            ? h('span', { style: hint }, `上次检查 ${new Date(diag.checkedAt).toLocaleTimeString()}`)
+            : null,
+        ),
+        err ? h('div', { style: { fontSize: 12, color: '#d04b4b', marginTop: 4 } }, err) : null,
+        shown.length
+          ? h(
+              'div',
+              { style: { marginTop: 4 } },
+              shown.map((c) =>
+                h(
+                  'div',
+                  { key: c.id, style: { padding: '8px 0', borderTop: `1px solid ${line}` } },
+                  h(
+                    'div',
+                    { style: { display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' } },
+                    h('span', { style: { fontSize: 12, color: tone(c.status), minWidth: 32 } }, word(c.status)),
+                    h('span', { style: { fontSize: 13 } }, c.label || c.id),
+                    h('span', { style: { fontSize: 12, opacity: 0.6 } }, c.detail || ''),
+                  ),
+                  c.hint ? h('div', { style: { fontSize: 12, marginTop: 4, color: tone(c.status) } }, c.hint) : null,
+                  c.reference
+                    ? h('div', { style: { fontSize: 12, opacity: 0.45, marginTop: 2 } }, c.reference)
+                    : null,
+                ),
+              ),
+            )
+          : h('p', { style: hint }, diag ? '没有需要处理的项目。' : '点「重新检查」看看缺什么。'),
+        h(
+          'p',
+          { style: hint },
+          '这里只报告：voxd 的运行时和 Breeze 的 key 都要自己准备（设置页里填目录、Python 和 key），插件不会替你下载或安装任何东西。',
+        ),
+      )
+    }
+
     function Panel() {
       const [state, setState] = React.useState({ cfg: null, status: null, emotions: [], note: '', busy: '', tryEmotion: '', tryMouth: '', lastAudio: null })
       const [error, setError] = React.useState('')
@@ -615,6 +719,7 @@ window.__ModuleLoader__.load({
           ),
         ),
 
+        h(DiagnoseBox),
         h(StackBox, { cfg, patch }),
 
         h(

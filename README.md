@@ -22,6 +22,20 @@ mouth_speak  ──►  voxd 127.0.0.1:8767  ──►  Breeze 适配器 127.0.0
 - voxd 的源码和虚拟环境仍在原处（默认 `C:/Users/jiang/surfcore/state/voice-packs/voice-cloud`，可在设置里改），插件只负责启动它，不复制那 400MB 的运行时；
 - SurfCore 侧（`state/mcp/qq-meme.js`、`state/watchdog.cjs`）已经改成「探 8767 → 没在听就请插件 `POST /stack`」，不再自己 spawn `start-voice.cjs`。
 
+## 别人装之前要先准备什么
+
+这个插件**不自带声音引擎**——它是个调度器，真正出声的两样东西得你自己准备（插件不会替你下载或安装任何东西）：
+
+| 缺什么 | 症状 | 怎么办 |
+| --- | --- | --- |
+| voxd（本地 TTS 编排服务） | `voxd-dir` / `voxd-runtime` 报红，合成时连不上 8767 | 有 voxd 源码就在它的目录里建好 `.venv` 装好依赖；装到别的路径就在设置页把「voxd 目录」和「voxd 的 Python」改成你的 |
+| Breeze 的 API key（`brz_` 开头） | `breeze-key` 报红，适配器回 401 | 去 breezeblue.ai 登录拿一个，填进设置页「Breeze API Key」（只存进 `~/.dsh/fish-mouth/`，不进仓库） |
+| Node ≥ 22 | 插件根本装不上 | 装 Node 22+ |
+
+三样齐了以后打开设置页「小鱼嘴巴」，最上面那块**环境诊断**会逐项告诉你通不通；也可以直接问 DSH：`mouth_diagnose`。
+
+> 只想「出声」不挑音色的话，也可以不用这套：本机接口 `POST /speak` 前面的部分不变，把 voxd 地址换成任何 OpenAI 兼容的 TTS 服务即可。但那**不是她的声音**，所以没做内置降级。
+
 ## 工具
 
 | 工具 | 做什么 |
@@ -30,6 +44,7 @@ mouth_speak  ──►  voxd 127.0.0.1:8767  ──►  Breeze 适配器 127.0.0
 | `mouth_status` | 语音链通不通、默认嘴、每张嘴的音色、端口、最近一次的文件、能不能发 QQ |
 | `mouth_voices` | 列出 voxd 里能用的音色 |
 | `mouth_stack` | 管这条语音链：`status` / `start` / `stop` / `restart`（只停本插件自己起的进程） |
+| `mouth_diagnose` | 环境诊断：voxd 目录/Python、8767、适配器、Breeze key、目录权限、投递 —— 只报告，不装东西 |
 
 情绪词表与 voxd 的 `TAG_TABLE` 一致：`笑 / 开心 / 兴奋 / 温柔 / 小声 / 敷衍 / 不耐烦 / 认真 / 惊讶 / 叹气 / 难过 / 平静`；「傲娇」「撒娇」「吐槽」这类会自动归到最接近的一个。
 
