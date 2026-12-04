@@ -1,8 +1,8 @@
 {
   "name": "dsh-fish-mouth",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
-  "description": "Give DSH a voice: wrap the local voxd + Breeze speech chain into tools, an OpenAI-compatible /v1/audio/speech endpoint, and a settings page.",
+  "description": "嘴巴：给 DSH 一副嗓子——把本机的 voxd + Breeze 语音链包成工具、一个 OpenAI 兼容的 /v1/audio/speech 接口和设置页，能合成 wav、直接发 QQ 语音条。",
   "license": "MIT",
   "author": "Jiang",
   "keywords": [
